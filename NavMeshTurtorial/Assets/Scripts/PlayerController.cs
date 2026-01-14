@@ -62,6 +62,7 @@ public class PlayerController : MonoBehaviour
             Time.deltaTime * rotationSpeed
         );
     }
+  
     //Root Motion
     void OnAnimatorMove()
     {
