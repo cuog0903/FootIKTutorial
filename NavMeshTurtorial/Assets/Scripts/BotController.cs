@@ -105,9 +105,35 @@ chaseUpdateRate: tần số cập nhật đích khi chase
 stopChaseDistance: khoảng cách để dừng đuổi-không dính sát player
  
  */
+/*
+ Bài 2.3 Lose target
+ Mục tiêu bài toán:
+Enemy không mất player ngay lập tức
+Có thời gian ghi nhớ
+Tìm kiếm tại vị trí cuối cùng thấy player
+sau đó quay lại Patrol
+Tư duy cốt lõi:
+AI không nên có “omniscience” (toàn tri)
+ Enemy "Thật"
+Thấy Player -> quyết định đuổi theo -> đuổi theo->Player biến mất -> Enemy nghi ngờ-> tìm kiếm-> không thấy -> bỏ cuộc -> quay lại patrol
+ Định nghĩa bài toán:
+Khi nào Enemy mất Player?
+->Khi distance(Enemy, Player) > detectRange-> quá xa
+Không còn Line of Sight (nếu có) - bị che
+TimeSinceLastSeen > memoryDuration ->quên
+FLow logic tổng thể
+Detect Player
+=> nếu thấy thì lưu vị trí cuối cùng thấy Player
+=> lastSeenPosition = player.position
+ → timeSinceLastSeen = 0
+Chase Player
+-->Nếu không thấy Player nữa
+-->timeSinceLastSeen += deltaTime
+if (timeSinceLastSeen >= memoryDuration) -> SwitchToSearch()
+ */
 enum EnemyState
 {
-    Patrol, Chase
+    Patrol, Chase, Search
 
 }
 public class BotController : MonoBehaviour
@@ -134,11 +160,19 @@ public class BotController : MonoBehaviour
     [SerializeField] private float chaseUpdateRate = 0.5f; //Tần số cập nhật đích khi chase
     [SerializeField] private float stopChaseDistance = 1f; //Khoảng cách để dừng đuổi
     private float chaseTimer = 0f;
+
+    [Header("Lose Target Settings")]
+    [SerializeField] private float memoryTime = 3f; //Thời gian ghi nhớ
+    [SerializeField] private float searchDuration = 5f; //Thời gian tìm kiếm
+    [SerializeField] private float searchRadius = 7f; //Bán kính tìm kiếm
+    private float searchTimer;//Thời gian đã tìm kiếm
+    private float timeSinceLastSeen = 0f;//Thời gian kể từ lần cuối thấy player
+    private Vector3 lastSeenPosition; //Vị trí cuối cùng thấy player
     private EnemyState currentState = EnemyState.Patrol;
     SpawnPatrolPoint spawnPatrolPoint;
     private Vector3 currentPatrolPoint;
     private float waitTimer = 0f;
-    private bool isWaiting = false;
+    private bool isWaiting = false; //Trạng thái đang đợi
     Vector3 startPos;
     enum patholType
     {
@@ -163,6 +197,7 @@ public class BotController : MonoBehaviour
     void Update()
     {
         DetectPlayer();
+        Debug.Log($"State={currentState} | SeenTime={timeSinceLastSeen:F1}");
         switch (currentState)
         {
             case EnemyState.Patrol:
@@ -179,11 +214,16 @@ public class BotController : MonoBehaviour
                     SwitchToPatrol();
                 }
                 break;
+                case EnemyState.Search:
+                UpdateSearch();
+                if (isPlayerDetected) SwitchToChase();
+                break;
         }
         
     }
     private void UpdatePatrol()
     {
+        //Logic di chuyển giữa các điểm patrol, khi đến điểm patrol thì dừng lại một khoảng thời gian rồi di chuyển tiếp
         if (isWaiting)
         {
             Debug.Log(
@@ -200,7 +240,7 @@ public class BotController : MonoBehaviour
         }
         Debug.Log("Lần đầu chạy vào đây");
         if (!agent.hasPath) return;
-        if (agent.remainingDistance <= arriveThreshold)
+        if (agent.remainingDistance <= arriveThreshold)//Đã đến điểm patrol
         {
             agent.ResetPath();
             isWaiting = true;
@@ -217,24 +257,49 @@ public class BotController : MonoBehaviour
     private void UpdateChase()
     {
         if (moveTarget == null) return;
-        float distanceToPlayer = Vector3.Distance(transform.position, moveTarget.position);
-        if (distanceToPlayer <= stopChaseDistance)
+        if (isPlayerDetected)
         {
-            agent.ResetPath(); // dừng lại (sẵn sàng attack sau)
-            return;
-        }
-        chaseTimer += Time.deltaTime;
-        if (chaseTimer >= chaseUpdateRate)
-        {
-            chaseTimer = 0f;
-            
-            if (distanceToPlayer > stopChaseDistance)
+            chaseTimer += Time.deltaTime;
+            if (chaseTimer >= chaseUpdateRate)
             {
                 agent.SetDestination(moveTarget.position);
+                chaseTimer = 0f;
             }
-            else
+            return;
+        }
+        timeSinceLastSeen += Time.deltaTime;
+        if (timeSinceLastSeen >= memoryTime)
+        {
+            SwitchToSearch();
+        }
+
+    }
+    private void SwitchToSearch()
+    {
+        currentState = EnemyState.Search;
+        Debug.Log("Switching to Search State");
+        agent.ResetPath();
+        agent.SetDestination(lastSeenPosition);
+        searchTimer = 0f;
+    }
+    private void UpdateSearch()
+    {
+        if (!agent.hasPath) return;
+        searchTimer += Time.deltaTime;
+        if (agent.remainingDistance <= arriveThreshold)
+        {
+            
+            if (searchTimer >= searchDuration)
             {
-                agent.ResetPath();
+                SwitchToPatrol();
+                return;
+            }
+            if (!agent.hasPath)
+            {
+                if (spawnPatrolPoint.TryGetRandonPoint(lastSeenPosition, searchRadius, out Vector3 randomPoint))
+                {
+                    agent.SetDestination(randomPoint);
+                }
             }
         }
     }
@@ -254,10 +319,25 @@ public class BotController : MonoBehaviour
             isPlayerDetected = false;
             return;
         }
-        else
+        Vector3 directionToPlayer = (moveTarget.position - transform.position).normalized; //Hướng từ Enemy đến Player
+        float angleToPlayer = Vector3.Angle(transform.forward, directionToPlayer); //Tính góc giữa hướng nhìn và hướng đến player
+        if(angleToPlayer > fovAngle / 2f)
         {
-            isPlayerDetected = true;
+            isPlayerDetected = false;
+            return;
         }
+        //LOS
+        if(Physics.Raycast(transform.position + Vector3.up, directionToPlayer, out RaycastHit hit, detectRange))
+        {
+            if(hit.transform == moveTarget)
+            {
+                isPlayerDetected = true;
+                lastSeenPosition = moveTarget.position;
+                timeSinceLastSeen = 0f;
+                return;
+            }
+        }
+        isPlayerDetected = false;
     }
     private void MoveToNextPatrolPoint()
     {

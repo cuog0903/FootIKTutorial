@@ -1179,7 +1179,10 @@ MonoBehaviour:
   patrolRadius: 10
   fovAngle: 120
   chaseUpdateRate: 0.5
-  stopChaseDistance: 1
+  stopChaseDistance: 2
+  memoryTime: 3
+  searchDuration: 5
+  searchRadius: 7
 --- !u!195 &1645368319
 NavMeshAgent:
   m_ObjectHideFlags: 0
