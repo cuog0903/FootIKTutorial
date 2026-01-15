@@ -131,9 +131,43 @@ Chase Player
 -->timeSinceLastSeen += deltaTime
 if (timeSinceLastSeen >= memoryDuration) -> SwitchToSearch()
  */
+
+
+/*
+ Bai 2.4: Attack Range & Combat decision (Nâng cao)
+Mục tiêu bài toán:
+Enemy biết:
++ Khi nào nên đánh
++ Khi nào nên duổi
++ Không spam attack
+Không đứng đơ khi  lại gấn Player
+Tư duy cốt lõi:
+Enemy không đánh chỉ vì thấy Player
+Enemy đánh vì:
+Player trong attack range
+and
+Enemy sãn sàng đánh (không trong trạng thái cooldown)
+and
+Enemy đang ở trạng thái phú hợp
+Đây gọi là Combat Decision Making
+ Định nghĩa bài toán:
+Input:
+- Vị trí Enemy (Vector3 enemyPosition)
+- Vị trí Player (Vector3 playerPosition)
+- Attack Range (float attackRange)
+- Attack Cooldown (float attackCooldown)
+Output:
+- Enemy quyết định tấn công Player (bool shouldAttack)
+- Gây sát thương (damage) cho Player
+- reset cooldown
+ Điều kiện chuyển state chase -> attack
+Khỏang cách (Enemy, Player) <= attackRange
+
+ 
+ */
 enum EnemyState
 {
-    Patrol, Chase, Search
+    Patrol, Chase, Search, Attack
 
 }
 public class BotController : MonoBehaviour
@@ -165,9 +199,15 @@ public class BotController : MonoBehaviour
     [SerializeField] private float memoryTime = 3f; //Thời gian ghi nhớ
     [SerializeField] private float searchDuration = 5f; //Thời gian tìm kiếm
     [SerializeField] private float searchRadius = 7f; //Bán kính tìm kiếm
+
+    [Header("Attack Settings")]
+    [SerializeField] private float attackRange = 2f; //Khoảng cách tấn công
+    [SerializeField] private float attackCooldown = 2f; //Thời gian hồi chiêu
+    private float attackTimer = 0f;//Thời gian đã hồi chiêu
     private float searchTimer;//Thời gian đã tìm kiếm
     private float timeSinceLastSeen = 0f;//Thời gian kể từ lần cuối thấy player
     private Vector3 lastSeenPosition; //Vị trí cuối cùng thấy player
+
     private EnemyState currentState = EnemyState.Patrol;
     SpawnPatrolPoint spawnPatrolPoint;
     private Vector3 currentPatrolPoint;
@@ -218,6 +258,13 @@ public class BotController : MonoBehaviour
                 UpdateSearch();
                 if (isPlayerDetected) SwitchToChase();
                 break;
+                case EnemyState.Attack:
+                AttackUpdate();
+                if(!InAttackRange())
+                {
+                    SwitchToChase();
+                }
+                break;
         }
         
     }
@@ -257,6 +304,11 @@ public class BotController : MonoBehaviour
     private void UpdateChase()
     {
         if (moveTarget == null) return;
+        if (InAttackRange())
+        {
+            SwitchToAttack();
+            return;
+        }
         if (isPlayerDetected)
         {
             chaseTimer += Time.deltaTime;
@@ -273,6 +325,61 @@ public class BotController : MonoBehaviour
             SwitchToSearch();
         }
 
+    }
+    private bool InAttackRange()
+    {
+        if (moveTarget == null) return false;
+        float distanceToPlayer = Vector3.Distance(transform.position, moveTarget.position);
+        return distanceToPlayer <= attackRange;
+    }
+    private void SwitchToAttack()
+    {
+        currentState = EnemyState.Attack;
+        Debug.Log("Switching to Attack State");
+        agent.ResetPath();
+        attackTimer = attackCooldown; //Đảm bảo có thể tấn công ngay
+
+    }
+    private void AttackUpdate()
+    {
+        if(moveTarget == null)
+        {
+            SwitchToPatrol();
+            return;
+        }
+        //Xoay mặt về phái Player
+        Vector3 directionToPlayer = (moveTarget.position - transform.position).normalized;
+        directionToPlayer.y = 0f; //Giữ nguyên trục y
+        if(directionToPlayer != Vector3.zero)
+        {
+            Quaternion targetRotation = Quaternion.LookRotation(directionToPlayer);
+            transform.rotation = Quaternion.Slerp(
+                transform.rotation,
+                targetRotation,
+                Time.deltaTime * 10f
+            );
+        }
+        float distanceToPlayer = Vector3.Distance(transform.position, moveTarget.position);
+        //Player cách quá xa
+        if(distanceToPlayer > attackRange + 0.5f)
+        {
+            SwitchToChase();
+            return;
+        }
+        attackTimer += Time.deltaTime;
+
+        if (attackTimer >= attackCooldown)
+        {
+            //Thực hiện tấn công
+            Debug.Log("Attacking the Player!");
+            attackTimer = 0f;
+            PerformAttack();
+        }
+    }
+    private void PerformAttack()
+    {
+        Debug.Log("Enemy Attack!");
+        //TUYỆT ĐỐI KHÔNG gây damage trực tiếp trong Update
     }
     private void SwitchToSearch()
     {
